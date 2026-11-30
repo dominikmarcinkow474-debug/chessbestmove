@@ -1,5 +1,6 @@
 
 import os
+
 import chess
 import chess.engine
 import requests
@@ -7,7 +8,7 @@ import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 app = FastAPI(title="Chess Best Move")
@@ -24,13 +25,32 @@ STOCKFISH_PATH = os.environ.get(
 )
 
 
-class AnalyzeRequest(BaseModel):
-    fen: str
+class MoveRequest(BaseModel):
+    moves: list[str] = Field(default_factory=list)
     depth: int = 15
 
 
-class PopularMoveRequest(BaseModel):
-    fen: str
+def create_board(moves):
+    board = chess.Board()
+
+    for uci in moves:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Ungültiges Zugformat: {uci}"
+            )
+
+        if move not in board.legal_moves:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Ungültiger Schachzug: {uci}"
+            )
+
+        board.push(move)
+
+    return board
 
 
 @app.get("/")
@@ -43,15 +63,17 @@ async def health():
     return {"status": "ok"}
 
 
-@app.post("/api/analyze")
-async def analyze(request: AnalyzeRequest):
-    try:
-        board = chess.Board(request.fen)
+# STOCKFISH ANALYSE
 
-        if not board.is_valid():
+@app.post("/api/analyze")
+async def analyze(request: MoveRequest):
+    try:
+        board = create_board(request.moves)
+
+        if board.is_game_over():
             raise HTTPException(
                 status_code=400,
-                detail="Ungültige Schachstellung."
+                detail="Die Partie ist bereits beendet."
             )
 
         with chess.engine.SimpleEngine.popen_uci(
@@ -65,18 +87,22 @@ async def analyze(request: AnalyzeRequest):
                 )
             )
 
-            best_move = result["pv"][0]
+        if not result.get("pv"):
+            raise HTTPException(
+                status_code=500,
+                detail="Stockfish hat keinen Zug gefunden."
+            )
 
-            return {
-                "best_move": board.variation_san(
-                    result["pv"][:1]
-                ),
-                "uci": best_move.uci(),
-                "evaluation": result["score"].white().score(
-                    mate_score=10000
-                ),
-                "depth": result["depth"]
-            }
+        best_move = result["pv"][0]
+
+        return {
+            "best_move": best_move.uci(),
+            "uci": best_move.uci(),
+            "evaluation": result["score"].white().score(
+                mate_score=10000
+            ),
+            "depth": result["depth"]
+        }
 
     except HTTPException:
         raise
@@ -87,15 +113,23 @@ async def analyze(request: AnalyzeRequest):
             detail="Stockfish wurde nicht gefunden."
         )
 
-    except Exception as error:
+    except chess.engine.EngineError:
         raise HTTPException(
             status_code=500,
-            detail=f"Analysefehler: {str(error)}"
+            detail="Stockfish konnte nicht gestartet werden."
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Fehler bei der Stockfish-Analyse."
         )
 
 
+# HUMAN TRAINING – HISTORISCHE LICHESS-ZÜGE
+
 @app.post("/api/popular-move")
-async def popular_move(request: PopularMoveRequest):
+async def popular_move(request: MoveRequest):
     token = os.environ.get("LICHESS_TOKEN")
 
     if not token:
@@ -105,11 +139,19 @@ async def popular_move(request: PopularMoveRequest):
         )
 
     try:
+        board = create_board(request.moves)
+
+        if board.is_game_over():
+            return {
+                "available": False,
+                "message": "Die Partie ist beendet."
+            }
+
         response = requests.get(
             "https://explorer.lichess.org/lichess",
             params={
                 "variant": "standard",
-                "fen": request.fen,
+                "fen": board.fen(),
                 "moves": 10,
                 "topGames": 0,
                 "recentGames": 0
@@ -135,8 +177,8 @@ async def popular_move(request: PopularMoveRequest):
             )
 
         response.raise_for_status()
-        data = response.json()
 
+        data = response.json()
         moves = data.get("moves", [])
 
         if not moves:
@@ -150,12 +192,18 @@ async def popular_move(request: PopularMoveRequest):
             key=lambda move: move.get("games", 0)
         )
 
-        board = chess.Board(request.fen)
-        move = chess.Move.from_uci(popular["uci"])
+        uci = popular["uci"]
+        move = chess.Move.from_uci(uci)
+
+        if move not in board.legal_moves:
+            raise HTTPException(
+                status_code=502,
+                detail="Lichess hat einen ungültigen Zug geliefert."
+            )
 
         return {
             "available": True,
-            "uci": popular["uci"],
+            "uci": uci,
             "san": board.san(move),
             "games": popular.get("games", 0),
             "white": popular.get("white", 0),
@@ -167,7 +215,12 @@ async def popular_move(request: PopularMoveRequest):
         raise
 
     except requests.exceptions.HTTPError as error:
-        status = error.response.status_code if error.response else "unbekannt"
+        status = (
+            error.response.status_code
+            if error.response is not None
+            else "unbekannt"
+        )
+
         raise HTTPException(
             status_code=502,
             detail=f"Lichess-Serverfehler (HTTP {status})."
@@ -183,4 +236,10 @@ async def popular_move(request: PopularMoveRequest):
         raise HTTPException(
             status_code=502,
             detail="Die Antwort von Lichess konnte nicht verarbeitet werden."
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Fehler beim Abrufen der historischen Züge."
         )
