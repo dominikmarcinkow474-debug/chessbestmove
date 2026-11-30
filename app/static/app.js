@@ -424,7 +424,7 @@ document.getElementById("undo").addEventListener("click", () => {
 });
 
 
-// NEUES SPIEL
+// NEUES SPIEL – WERBUNG BEI JEDEM KLICK
 
 document.getElementById("reset").addEventListener("click", () => {
   game.reset();
@@ -443,7 +443,7 @@ document.getElementById("reset").addEventListener("click", () => {
     updatePopularMove();
   }
 
-  // Bisheriges Werbefenster bleibt erhalten.
+  // Werbefenster bei jedem Klick auf "Neues Spiel" anzeigen.
   adOverlay.hidden = false;
 });
 
