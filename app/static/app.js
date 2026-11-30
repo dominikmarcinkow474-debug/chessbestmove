@@ -11,10 +11,17 @@ const game = new Chess();
 const boardElement = document.getElementById("board");
 const turnElement = document.getElementById("turn");
 const resultElement = document.getElementById("result");
-const historyElement = document.getElementById("history");
+const popularResult = document.getElementById("popular-result");
 
 const analyzeButton = document.getElementById("analyze");
 const playButton = document.getElementById("play-best");
+
+const trainingButton = document.getElementById("training-mode");
+const stockfishButton = document.getElementById("stockfish-mode");
+
+const trainingPanel = document.getElementById("training-panel");
+const analysisPanel = document.getElementById("analysis-panel");
+const modeDescription = document.getElementById("mode-description");
 
 const adOverlay = document.getElementById("ad-overlay");
 const closeAdButton = document.getElementById("close-ad");
@@ -30,16 +37,22 @@ let flipped = false;
 let selectedSquare = null;
 let legalTargets = [];
 let bestMove = null;
+let popularMove = null;
 let lastMove = null;
 let dragFrom = null;
 let suppressClick = false;
+let currentMode = "training";
+let popularRequestNumber = 0;
+
 
 function squareName(row, col) {
   const files = "abcdefgh";
   const rank = flipped ? row + 1 : 8 - row;
   const file = flipped ? files[7 - col] : files[col];
+
   return file + rank;
 }
+
 
 function renderBoard() {
   boardElement.innerHTML = "";
@@ -59,6 +72,7 @@ function renderBoard() {
 
       if (piece) {
         element.textContent = pieces[piece.color + piece.type];
+
         element.classList.add(
           piece.color === "w" ? "white-piece" : "black-piece"
         );
@@ -76,13 +90,26 @@ function renderBoard() {
         if (bestMove.from === square) {
           element.classList.add("best-from");
         }
+
         if (bestMove.to === square) {
           element.classList.add("best-to");
         }
       }
 
-      if (lastMove &&
-          (lastMove.from === square || lastMove.to === square)) {
+      if (popularMove) {
+        if (popularMove.from === square) {
+          element.classList.add("popular-from");
+        }
+
+        if (popularMove.to === square) {
+          element.classList.add("popular-to");
+        }
+      }
+
+      if (
+        lastMove &&
+        (lastMove.from === square || lastMove.to === square)
+      ) {
         element.classList.add("last-move");
       }
 
@@ -92,42 +119,147 @@ function renderBoard() {
 
   turnElement.textContent =
     game.turn() === "w" ? "WEISS AM ZUG" : "SCHWARZ AM ZUG";
-
-  updateHistory();
 }
 
-function updateHistory() {
-  const history = game.history();
 
-  if (!history.length) {
-    historyElement.textContent = "Noch keine Züge.";
-    return;
-  }
-
-  let output = "";
-
-  for (let i = 0; i < history.length; i += 2) {
-    output += (Math.floor(i / 2) + 1) + ". " + history[i];
-
-    if (history[i + 1]) {
-      output += " " + history[i + 1];
-    }
-
-    output += "   ";
-  }
-
-  historyElement.textContent = output;
+function getMoveList() {
+  return game.history({ verbose: true }).map(move =>
+    move.from + move.to + (move.promotion || "")
+  );
 }
+
 
 function clearBestMove() {
   bestMove = null;
   playButton.disabled = true;
 }
 
+
 function clearSelection() {
   selectedSquare = null;
   legalTargets = [];
 }
+
+
+function clearPopularMove() {
+  popularMove = null;
+}
+
+
+function selectMode(mode) {
+  currentMode = mode;
+
+  const training = mode === "training";
+
+  trainingButton.classList.toggle("active", training);
+  stockfishButton.classList.toggle("active", !training);
+
+  trainingPanel.hidden = !training;
+  analysisPanel.hidden = training;
+
+  clearBestMove();
+  clearPopularMove();
+  clearSelection();
+
+  if (training) {
+    modeDescription.textContent =
+      "Vergleiche deine Züge mit historischen Schachpartien.";
+
+    updatePopularMove();
+  } else {
+    modeDescription.textContent =
+      "Stockfish analysiert die aktuelle Stellung.";
+
+    popularRequestNumber++;
+  }
+
+  renderBoard();
+}
+
+
+async function updatePopularMove() {
+  const requestNumber = ++popularRequestNumber;
+
+  clearPopularMove();
+  renderBoard();
+
+  popularResult.textContent = "Historische Züge werden geladen ...";
+
+  if (game.game_over()) {
+    popularResult.textContent = "Die Partie ist beendet.";
+    return;
+  }
+
+  try {
+    const response = await fetch("/api/popular-move", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        moves: getMoveList()
+      })
+    });
+
+    const data = await response.json();
+
+    if (
+      requestNumber !== popularRequestNumber ||
+      currentMode !== "training"
+    ) {
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error(data.detail || "Abfrage fehlgeschlagen");
+    }
+
+    if (!data.available) {
+      popularResult.textContent =
+        data.message || "Keine historischen Daten vorhanden.";
+
+      return;
+    }
+
+    if (
+      typeof data.uci !== "string" ||
+      !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(data.uci)
+    ) {
+      throw new Error("Ungültiger Zug aus der Datenbank.");
+    }
+
+    popularMove = {
+      from: data.uci.slice(0, 2),
+      to: data.uci.slice(2, 4),
+      san: data.san
+    };
+
+    popularResult.innerHTML =
+      "<strong>HÄUFIGSTER HISTORISCHER ZUG: " +
+      data.san +
+      "</strong><br><br>" +
+      "Von: " + data.uci.slice(0, 2) +
+      "<br>Nach: " + data.uci.slice(2, 4) +
+      "<br><br>Historische Partien: " +
+      Number(data.games).toLocaleString("de-DE");
+
+    renderBoard();
+
+  } catch (error) {
+    if (
+      requestNumber !== popularRequestNumber ||
+      currentMode !== "training"
+    ) {
+      return;
+    }
+
+    popularResult.textContent =
+      "Daten momentan nicht erreichbar: " + error.message;
+
+    renderBoard();
+  }
+}
+
 
 function selectSquare(square) {
   const piece = game.get(square);
@@ -144,8 +276,10 @@ function selectSquare(square) {
   }).map(move => move.to);
 
   renderBoard();
+
   return true;
 }
+
 
 function makeMove(from, to) {
   const move = game.move({
@@ -163,22 +297,28 @@ function makeMove(from, to) {
 
   clearSelection();
   clearBestMove();
-
-  resultElement.hidden = false;
-  resultElement.textContent = "Zug gespielt: " + move.san;
+  clearPopularMove();
 
   renderBoard();
 
   if (game.game_over()) {
-    resultElement.textContent += " – Spiel beendet.";
+    resultElement.hidden = false;
+    resultElement.textContent = "Spiel beendet: " + move.san;
+  }
+
+  if (currentMode === "training") {
+    updatePopularMove();
   }
 
   return true;
 }
 
-// Figuren auf dem Brett bewegen
+
+// FIGUREN DURCH ZIEHEN BEWEGEN
+
 boardElement.addEventListener("pointerdown", event => {
   const squareElement = event.target.closest(".square");
+
   if (!squareElement) return;
 
   const square = squareElement.dataset.square;
@@ -188,6 +328,7 @@ boardElement.addEventListener("pointerdown", event => {
     dragFrom = square;
   }
 });
+
 
 boardElement.addEventListener("pointerup", event => {
   if (!dragFrom) return;
@@ -210,21 +351,26 @@ boardElement.addEventListener("pointerup", event => {
 
   if (target && target !== from && makeMove(from, target)) {
     suppressClick = true;
+
     setTimeout(() => {
       suppressClick = false;
     }, 100);
   }
 });
 
+
 boardElement.addEventListener("pointercancel", () => {
   dragFrom = null;
 });
 
-// Figuren durch Antippen bewegen
+
+// FIGUREN DURCH ANTIPPEN BEWEGEN
+
 boardElement.addEventListener("click", event => {
   if (suppressClick) return;
 
   const squareElement = event.target.closest(".square");
+
   if (!squareElement) return;
 
   const square = squareElement.dataset.square;
@@ -248,46 +394,83 @@ boardElement.addEventListener("click", event => {
   }
 });
 
-// Brett drehen
+
+// BRETT DREHEN
+
 document.getElementById("flip").addEventListener("click", () => {
   flipped = !flipped;
   renderBoard();
 });
 
-// Zug zurücknehmen
+
+// ZUG ZURÜCK
+
 document.getElementById("undo").addEventListener("click", () => {
   if (!game.undo()) return;
 
   lastMove = null;
+
   clearSelection();
   clearBestMove();
+  clearPopularMove();
 
   resultElement.hidden = true;
+
   renderBoard();
+
+  if (currentMode === "training") {
+    updatePopularMove();
+  }
 });
 
-// Neues Spiel + Werbeeinblendung
+
+// NEUES SPIEL
+
 document.getElementById("reset").addEventListener("click", () => {
   game.reset();
 
   lastMove = null;
+
   clearSelection();
   clearBestMove();
+  clearPopularMove();
 
   resultElement.hidden = true;
 
   renderBoard();
 
-  // Werbeeinblendung öffnen
+  if (currentMode === "training") {
+    updatePopularMove();
+  }
+
+  // Bisheriges Werbefenster bleibt erhalten.
   adOverlay.hidden = false;
 });
 
-// Werbung schließen
+
+// WERBUNG SCHLIESSEN
+
 closeAdButton.addEventListener("click", () => {
   adOverlay.hidden = true;
 });
 
-// Stockfish analysiert den besten Zug
+
+// HUMAN TRAINING
+
+trainingButton.addEventListener("click", () => {
+  selectMode("training");
+});
+
+
+// STOCKFISH MODUS
+
+stockfishButton.addEventListener("click", () => {
+  selectMode("stockfish");
+});
+
+
+// STOCKFISH ANALYSE
+
 analyzeButton.addEventListener("click", async () => {
   if (game.game_over()) {
     resultElement.hidden = false;
@@ -302,16 +485,14 @@ analyzeButton.addEventListener("click", async () => {
   resultElement.textContent = "Stockfish analysiert ...";
 
   try {
-    const moves = game.history({ verbose: true }).map(move =>
-      move.from + move.to + (move.promotion || "")
-    );
-
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ moves: moves })
+      body: JSON.stringify({
+        moves: getMoveList()
+      })
     });
 
     const data = await response.json();
@@ -322,7 +503,10 @@ analyzeButton.addEventListener("click", async () => {
 
     const uci = data.best_move;
 
-    if (!uci || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) {
+    if (
+      !uci ||
+      !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)
+    ) {
       throw new Error("Ungültiger Zug von Stockfish.");
     }
 
@@ -348,25 +532,31 @@ analyzeButton.addEventListener("click", async () => {
     renderBoard();
 
     resultElement.innerHTML =
-      "<strong>BESTER ZUG: " + candidate.san + "</strong><br>" +
-      "Von: " + candidate.from + "<br>" +
-      "Nach: " + candidate.to;
+      "<strong>BESTER ZUG: " +
+      candidate.san +
+      "</strong><br>" +
+      "Von: " + candidate.from +
+      "<br>Nach: " + candidate.to;
 
     if (typeof data.evaluation === "number") {
       resultElement.innerHTML +=
-        "<br>Bewertung: " + (data.evaluation / 100).toFixed(2);
+        "<br>Bewertung: " +
+        (data.evaluation / 100).toFixed(2);
     }
 
     playButton.disabled = false;
 
   } catch (error) {
     resultElement.textContent = "Fehler: " + error.message;
+
   } finally {
     analyzeButton.disabled = false;
   }
 });
 
-// Besten Zug automatisch spielen
+
+// BESTEN STOCKFISH-ZUG SPIELEN
+
 playButton.addEventListener("click", () => {
   if (!bestMove) return;
 
@@ -387,9 +577,14 @@ playButton.addEventListener("click", () => {
   clearBestMove();
 
   resultElement.hidden = false;
-  resultElement.textContent = "Bester Zug ausgeführt: " + move.san;
+  resultElement.textContent =
+    "Bester Zug ausgeführt: " + move.san;
 
   renderBoard();
 });
 
+
+// START
+
 renderBoard();
+selectMode("training");
