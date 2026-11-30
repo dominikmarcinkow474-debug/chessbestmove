@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+
 app = FastAPI(title="Chess Best Move")
 
 app.mount(
@@ -62,6 +63,8 @@ async def health():
     return {"status": "ok"}
 
 
+# STOCKFISH ANALYSE
+
 @app.post("/api/analyze")
 async def analyze(request: MoveRequest):
     try:
@@ -76,6 +79,7 @@ async def analyze(request: MoveRequest):
         with chess.engine.SimpleEngine.popen_uci(
             STOCKFISH_PATH
         ) as engine:
+
             result = engine.analyse(
                 board,
                 chess.engine.Limit(
@@ -122,6 +126,8 @@ async def analyze(request: MoveRequest):
         )
 
 
+# HUMAN TRAINING – HISTORISCHE LICHESS-ZÜGE
+
 @app.post("/api/popular-move")
 async def popular_move(request: MoveRequest):
     token = os.environ.get("LICHESS_TOKEN")
@@ -167,7 +173,7 @@ async def popular_move(request: MoveRequest):
         if response.status_code == 429:
             raise HTTPException(
                 status_code=503,
-                detail="Lichess-Anfragelimit erreicht."
+                detail="Lichess-Anfragelimit erreicht. Bitte später erneut versuchen."
             )
 
         response.raise_for_status()
@@ -214,6 +220,7 @@ async def popular_move(request: MoveRequest):
             if error.response is not None
             else "unbekannt"
         )
+
         raise HTTPException(
             status_code=502,
             detail=f"Lichess-Serverfehler (HTTP {status})."
