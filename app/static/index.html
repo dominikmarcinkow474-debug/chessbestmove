@@ -3,71 +3,122 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8">
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8489462566587037"
-     crossorigin="anonymous"></script>
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+
+  <script async
+    src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8489462566587037"
+    crossorigin="anonymous">
+  </script>
+
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1">
+
   <meta name="theme-color" content="#101014">
 
   <title>Chess Best Move</title>
 
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=10">
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 </head>
 
 <body>
 
-  <header>
-    <h1>CHESS BEST MOVE</h1>
-  </header>
+<header>
+  <h1>CHESS BEST MOVE</h1>
+</header>
 
-  <main>
-    <section class="game-panel">
-      <h2>SPIELBRETT</h2>
+<main>
 
-      <div id="turn">WEISS AM ZUG</div>
+  <div class="mode-switch">
+    <button id="training-mode" class="mode-button active">
+      HUMAN TRAINING
+    </button>
 
-      <div id="board"></div>
-
-      <div class="board-controls">
-        <button id="flip">BRETT DREHEN</button>
-        <button id="undo">ZUG ZURÜCK</button>
-        <button id="reset">NEUES SPIEL</button>
-      </div>
-    </section>
-
-    <section class="analysis-panel">
-      <h2>STOCKFISH ANALYSE</h2>
-
-      <button id="analyze" class="main-button">
-        BESTEN ZUG FINDEN
-      </button>
-
-      <button id="play-best" class="play-button" disabled>
-        BESTEN ZUG SPIELEN
-      </button>
-
-      <div id="result" hidden></div>
-
-      <h3>ZUGVERLAUF</h3>
-      <div id="history">Noch keine Züge.</div>
-    </section>
-  </main>
-
-  <div id="ad-overlay" class="ad-overlay" hidden>
-    <div class="ad-window">
-      <span class="ad-label">WERBUNG</span>
-      <h2>Anzeige</h2>
-      <p>Hier kann deine Werbeanzeige erscheinen.</p>
-      <button id="close-ad" class="main-button">
-        WEITER ZUM SPIEL
-      </button>
-    </div>
+    <button id="stockfish-mode" class="mode-button">
+      STOCKFISH ANALYSIS
+    </button>
   </div>
 
-  <footer>CHESS BEST MOVE</footer>
+  <p id="mode-description">
+    Vergleiche deine Züge mit historischen Schachpartien.
+  </p>
 
-  <script src="/static/app.js?v=3"></script>
+  <section class="game-panel">
+
+    <h2>SPIELBRETT</h2>
+
+    <div id="turn">WEISS AM ZUG</div>
+
+    <div id="board"></div>
+
+    <div class="board-controls">
+      <button id="flip">BRETT DREHEN</button>
+      <button id="undo">ZUG ZURÜCK</button>
+      <button id="reset">NEUES SPIEL</button>
+    </div>
+
+  </section>
+
+  <section id="training-panel" class="side-panel">
+
+    <h2>HUMAN TRAINING</h2>
+
+    <div id="popular-result" class="result-box">
+      Historischer Zug wird geladen ...
+    </div>
+
+    <p class="info-text">
+      Hier wird der meistgespielte historische Zug
+      aus der Lichess-Datenbank für diese Stellung angezeigt.
+    </p>
+
+    <div class="legend">
+      <span class="legend-red"></span>
+      <span>Ausgangsfeld</span>
+
+      <span class="legend-yellow"></span>
+      <span>Zielfeld</span>
+    </div>
+
+  </section>
+
+  <section id="analysis-panel" class="side-panel" hidden>
+
+    <h2>STOCKFISH ANALYSE</h2>
+
+    <button id="analyze" class="main-button">
+      BESTEN ZUG FINDEN
+    </button>
+
+    <button id="play-best" class="play-button" disabled>
+      BESTEN ZUG SPIELEN
+    </button>
+
+    <div id="result" class="result-box" hidden></div>
+
+  </section>
+
+</main>
+
+<div id="ad-overlay" class="ad-overlay" hidden>
+  <div class="ad-window">
+
+    <span class="ad-label">WERBUNG</span>
+
+    <h2>Anzeige</h2>
+
+    <p>Hier kann deine Werbeanzeige erscheinen.</p>
+
+    <button id="close-ad" class="main-button">
+      WEITER ZUM SPIEL
+    </button>
+
+  </div>
+</div>
+
+<footer>CHESS BEST MOVE</footer>
+
+<script src="/static/app.js?v=10"></script>
 
 </body>
 </html>
