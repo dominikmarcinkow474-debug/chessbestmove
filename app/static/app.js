@@ -43,6 +43,7 @@ let dragFrom = null;
 let suppressClick = false;
 let currentMode = "training";
 let popularRequestNumber = 0;
+let stockfishRequestNumber = 0;
 
 
 function squareName(row, col) {
@@ -149,6 +150,9 @@ function clearPopularMove() {
 function selectMode(mode) {
   currentMode = mode;
 
+  // Laufende ältere Analysen ungültig machen.
+  stockfishRequestNumber++;
+
   const training = mode === "training";
 
   trainingButton.classList.toggle("active", training);
@@ -168,12 +172,17 @@ function selectMode(mode) {
     updatePopularMove();
   } else {
     modeDescription.textContent =
-      "Stockfish analysiert die aktuelle Stellung.";
+      "Stockfish analysiert automatisch nach jedem Zug.";
 
     popularRequestNumber++;
   }
 
   renderBoard();
+
+  // Stockfish direkt beim Öffnen analysieren lassen.
+  if (!training) {
+    updateStockfishAnalysis();
+  }
 }
 
 
@@ -261,6 +270,128 @@ async function updatePopularMove() {
 }
 
 
+// STOCKFISH AUTOMATISCH ANALYSIEREN
+
+async function updateStockfishAnalysis() {
+  if (currentMode !== "stockfish") {
+    return;
+  }
+
+  const requestNumber = ++stockfishRequestNumber;
+  const analyzedFen = game.fen();
+
+  clearBestMove();
+  renderBoard();
+
+  resultElement.hidden = false;
+
+  if (game.game_over()) {
+    resultElement.textContent = "Die Partie ist beendet.";
+    analyzeButton.disabled = false;
+    return;
+  }
+
+  analyzeButton.disabled = true;
+  playButton.disabled = true;
+
+  resultElement.textContent = "Stockfish analysiert ...";
+
+  try {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        moves: getMoveList(),
+        time_limit: 0.3
+      })
+    });
+
+    const data = await response.json();
+
+    // Alte Antworten nicht mehr anzeigen.
+    if (
+      requestNumber !== stockfishRequestNumber ||
+      currentMode !== "stockfish" ||
+      game.fen() !== analyzedFen
+    ) {
+      return;
+    }
+
+    // Eine inzwischen überholte Anfrage ignorieren.
+    if (response.status === 409) {
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error(data.detail || "Analyse fehlgeschlagen");
+    }
+
+    const uci = data.best_move;
+
+    if (
+      !uci ||
+      !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)
+    ) {
+      throw new Error("Ungültiger Zug von Stockfish.");
+    }
+
+    const candidate = game.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci[4] || "q"
+    });
+
+    if (!candidate) {
+      throw new Error("Der Zug ist nicht legal.");
+    }
+
+    game.undo();
+
+    bestMove = {
+      from: candidate.from,
+      to: candidate.to,
+      promotion: uci[4] || "q",
+      san: candidate.san
+    };
+
+    renderBoard();
+
+    resultElement.innerHTML =
+      "<strong>BESTER ZUG: " +
+      candidate.san +
+      "</strong><br>" +
+      "Von: " + candidate.from +
+      "<br>Nach: " + candidate.to;
+
+    if (typeof data.evaluation === "number") {
+      resultElement.innerHTML +=
+        "<br>Bewertung: " +
+        (data.evaluation / 100).toFixed(2);
+    }
+
+    playButton.disabled = false;
+
+  } catch (error) {
+    if (
+      requestNumber !== stockfishRequestNumber ||
+      currentMode !== "stockfish" ||
+      game.fen() !== analyzedFen
+    ) {
+      return;
+    }
+
+    resultElement.textContent = "Fehler: " + error.message;
+
+  } finally {
+    if (requestNumber === stockfishRequestNumber) {
+      analyzeButton.disabled = false;
+    }
+  }
+}
+
+
 function selectSquare(square) {
   const piece = game.get(square);
 
@@ -308,6 +439,8 @@ function makeMove(from, to) {
 
   if (currentMode === "training") {
     updatePopularMove();
+  } else {
+    updateStockfishAnalysis();
   }
 
   return true;
@@ -420,6 +553,8 @@ document.getElementById("undo").addEventListener("click", () => {
 
   if (currentMode === "training") {
     updatePopularMove();
+  } else {
+    updateStockfishAnalysis();
   }
 });
 
@@ -441,6 +576,8 @@ document.getElementById("reset").addEventListener("click", () => {
 
   if (currentMode === "training") {
     updatePopularMove();
+  } else {
+    updateStockfishAnalysis();
   }
 
   // Werbefenster bei jedem Klick auf "Neues Spiel" anzeigen.
@@ -469,89 +606,10 @@ stockfishButton.addEventListener("click", () => {
 });
 
 
-// STOCKFISH ANALYSE
+// MANUELLE ANALYSE BLEIBT ZUSÄTZLICH MÖGLICH
 
-analyzeButton.addEventListener("click", async () => {
-  if (game.game_over()) {
-    resultElement.hidden = false;
-    resultElement.textContent = "Das Spiel ist beendet.";
-    return;
-  }
-
-  analyzeButton.disabled = true;
-  playButton.disabled = true;
-
-  resultElement.hidden = false;
-  resultElement.textContent = "Stockfish analysiert ...";
-
-  try {
-    const response = await fetch("/api/analyze", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        moves: getMoveList()
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Analyse fehlgeschlagen");
-    }
-
-    const uci = data.best_move;
-
-    if (
-      !uci ||
-      !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)
-    ) {
-      throw new Error("Ungültiger Zug von Stockfish.");
-    }
-
-    const candidate = game.move({
-      from: uci.slice(0, 2),
-      to: uci.slice(2, 4),
-      promotion: uci[4] || "q"
-    });
-
-    if (!candidate) {
-      throw new Error("Der Zug ist nicht legal.");
-    }
-
-    game.undo();
-
-    bestMove = {
-      from: candidate.from,
-      to: candidate.to,
-      promotion: uci[4] || "q",
-      san: candidate.san
-    };
-
-    renderBoard();
-
-    resultElement.innerHTML =
-      "<strong>BESTER ZUG: " +
-      candidate.san +
-      "</strong><br>" +
-      "Von: " + candidate.from +
-      "<br>Nach: " + candidate.to;
-
-    if (typeof data.evaluation === "number") {
-      resultElement.innerHTML +=
-        "<br>Bewertung: " +
-        (data.evaluation / 100).toFixed(2);
-    }
-
-    playButton.disabled = false;
-
-  } catch (error) {
-    resultElement.textContent = "Fehler: " + error.message;
-
-  } finally {
-    analyzeButton.disabled = false;
-  }
+analyzeButton.addEventListener("click", () => {
+  updateStockfishAnalysis();
 });
 
 
@@ -581,6 +639,8 @@ playButton.addEventListener("click", () => {
     "Bester Zug ausgeführt: " + move.san;
 
   renderBoard();
+
+  updateStockfishAnalysis();
 });
 
 
