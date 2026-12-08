@@ -1,5 +1,7 @@
 
 import os
+import asyncio
+from contextlib import asynccontextmanager
 
 import chess
 import chess.engine
@@ -10,8 +12,34 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.engine import StockfishEngine, AnalysisSuperseded
 
-app = FastAPI(title="Chess Best Move")
+
+STOCKFISH_PATH = os.environ.get(
+    "STOCKFISH_PATH",
+    "/usr/games/stockfish"
+)
+
+stockfish = StockfishEngine(STOCKFISH_PATH)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        stockfish.start()
+        print("Stockfish ist gestartet und bereit.")
+    except Exception as error:
+        print(f"Stockfish-Startfehler: {error}")
+
+    yield
+
+    stockfish.close()
+
+
+app = FastAPI(
+    title="Chess Best Move",
+    lifespan=lifespan
+)
 
 app.mount(
     "/static",
@@ -19,15 +47,15 @@ app.mount(
     name="static"
 )
 
-STOCKFISH_PATH = os.environ.get(
-    "STOCKFISH_PATH",
-    "/usr/games/stockfish"
-)
-
 
 class MoveRequest(BaseModel):
     moves: list[str] = Field(default_factory=list)
     depth: int = 15
+    time_limit: float = Field(
+        default=0.3,
+        ge=0.1,
+        le=2.0
+    )
 
 
 def create_board(moves):
@@ -60,7 +88,10 @@ async def home():
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "stockfish_ready": stockfish.ready
+    }
 
 
 # STOCKFISH ANALYSE
@@ -76,47 +107,43 @@ async def analyze(request: MoveRequest):
                 detail="Die Partie ist bereits beendet."
             )
 
-        with chess.engine.SimpleEngine.popen_uci(
-            STOCKFISH_PATH
-        ) as engine:
-
-            result = engine.analyse(
-                board,
-                chess.engine.Limit(
-                    depth=max(1, min(request.depth, 30))
+        if not stockfish.ready:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Stockfish ist momentan nicht bereit. "
+                    + (
+                        stockfish.error
+                        or "Bitte Serverkonfiguration prüfen."
+                    )
                 )
             )
 
-        if not result.get("pv"):
-            raise HTTPException(
-                status_code=500,
-                detail="Stockfish hat keinen Zug gefunden."
-            )
+        # Neuere Anfragen haben Vorrang vor älteren.
+        request_id = stockfish.new_request()
 
-        best_move = result["pv"][0]
+        result = await asyncio.to_thread(
+            stockfish.analyze,
+            board,
+            request.time_limit,
+            request_id
+        )
 
-        return {
-            "best_move": best_move.uci(),
-            "uci": best_move.uci(),
-            "evaluation": result["score"].white().score(
-                mate_score=10000
-            ),
-            "depth": result["depth"]
-        }
+        return result
 
     except HTTPException:
         raise
 
-    except FileNotFoundError:
+    except AnalysisSuperseded:
         raise HTTPException(
-            status_code=500,
-            detail="Stockfish wurde nicht gefunden."
+            status_code=409,
+            detail="Diese Analyse wurde durch eine neuere Stellung ersetzt."
         )
 
     except chess.engine.EngineError:
         raise HTTPException(
             status_code=500,
-            detail="Stockfish konnte nicht gestartet werden."
+            detail="Stockfish konnte die Stellung nicht analysieren."
         )
 
     except Exception:
